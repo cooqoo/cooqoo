@@ -3058,15 +3058,12 @@ def shortcut():
     link=ROOT/'BTC Trade Analyst.lnk'
     if link.exists():return
     tmp=ROOT/('btc-'+uuid.uuid4().hex+'.lnk')
-    env=dict(os.environ,JR_EXE=str(exe),JR_ICON=str(icon),JR_DIR=str(ROOT),JR_SCRIPT=str(script),JR_LINK=str(tmp))
-    ps="$ErrorActionPreference='Stop';$s=(New-Object -ComObject WScript.Shell).CreateShortcut($env:JR_LINK);$s.TargetPath=$env:JR_EXE;$s.Arguments=([string][char]34)+$env:JR_SCRIPT+[char]34;$s.WorkingDirectory=$env:JR_DIR;$s.IconLocation=$env:JR_ICON+',0';$s.Description='BTC Trade Analyst';$s.Save()"
     try:
-        subprocess.run([str(Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'),'-NoProfile','-NonInteractive','-Command',ps],env=env,creationflags=subprocess.CREATE_NO_WINDOW,check=True,timeout=20)
-        assign_id(tmp)
+        assign_id(tmp,exe,script,icon)
         tmp.rename(link)
     finally:tmp.unlink(missing_ok=True)
 
-def assign_id(link):
+def assign_id(link,exe,script,icon):
     c=ctypes
     ptr=c.c_void_p
     def guid(t):return (c.c_ubyte*16).from_buffer_copy(uuid.UUID(t).bytes_le)
@@ -3078,19 +3075,33 @@ def assign_id(link):
         if hr<0:raise OSError(hex(hr&0xffffffff))
     ole=c.windll.ole32
     hr=ole.CoInitialize(None)
-    store=ptr()
-    iid=guid('886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99')
+    shell=ptr()
+    def fn(obj,i,*args):
+        table=c.cast(obj,c.POINTER(c.POINTER(ptr))).contents
+        return c.WINFUNCTYPE(c.c_long,ptr,*args)(table[i])
+    def release(obj):
+        if obj.value:fn(obj,2)(obj)
+    def query(obj,iid):
+        out=ptr()
+        check(fn(obj,0,ptr,ptr)(obj,c.byref(guid(iid)),c.byref(out)))
+        return out
     try:
-        check(c.windll.shell32.SHGetPropertyStoreFromParsingName(c.c_wchar_p(str(link)),None,2,c.byref(iid),c.byref(store)))
-        table=c.cast(store,c.POINTER(c.POINTER(ptr))).contents
-        def fn(i,*args):return c.WINFUNCTYPE(c.c_long,ptr,*args)(table[i])
+        check(ole.CoCreateInstance(c.byref(guid('00021401-0000-0000-C000-000000000046')),None,1,c.byref(guid('000214F9-0000-0000-C000-000000000046')),c.byref(shell)))
+        for idx,string in [(20,str(exe)),(9,str(ROOT)),(11,'"'+str(script)+'"'),(7,'BTC Trade Analyst')]:
+            check(fn(shell,idx,c.c_wchar_p)(shell,string))
+        check(fn(shell,17,c.c_wchar_p,c.c_int)(shell,str(icon),0))
+        store=query(shell,'886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99')
         try:
             key=Key(guid('9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3'),5)
             val=Val();val.vt=31;val.s=APPID
-            check(fn(6,ptr,ptr)(store,c.byref(key),c.byref(val)))
-            check(fn(7)(store))
-        finally:fn(2)(store)
+            check(fn(store,6,ptr,ptr)(store,c.byref(key),c.byref(val)))
+            check(fn(store,7)(store))
+        finally:release(store)
+        persist=query(shell,'0000010B-0000-0000-C000-000000000046')
+        try:check(fn(persist,6,c.c_wchar_p,c.c_int)(persist,str(link),1))
+        finally:release(persist)
     finally:
+        release(shell)
         if hr>=0:ole.CoUninitialize()
 
 def main():
@@ -3121,7 +3132,9 @@ def main():
         root.deiconify()
         root.app=Analyst(root)
         try:shortcut()
-        except Exception as e:root.app.status.set("捷徑建立失敗 "+str(e))
+        except Exception as e:
+            (STORE/'shortcut-error.log').write_text(traceback.format_exc(),encoding='utf8')
+            root.app.status.set("捷徑建立失敗 "+str(e))
         root.mainloop()
     except Exception as exc:
         info=traceback.format_exc()
