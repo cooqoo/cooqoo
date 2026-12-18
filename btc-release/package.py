@@ -103,10 +103,47 @@ with tempfile.TemporaryDirectory() as temp:
     smoke(old/exe.name,old)
     assert all(digest(p)==v for p,v in stamps.items())
     print('PASS corrupt payload, open app, repeated install, saved records, account and journal',flush=True)
-    out=root/'release'
-    out.mkdir(exist_ok=True)
-    for f in (unpack/exe.name,unpack/'Readme.txt'):
-        shutil.copyfile(f,out/f.name)
-        assert digest(f)==digest(out/f.name)
-        print(f.name,digest(f))
-    print('Tested offline updater:',update.name,digest(update))
+    # Deliver the complete directory distribution after verifying the standalone updater.
+    run(sys.executable,'-m','PyInstaller','--onedir','--windowed','--noconfirm','--noupx',
+        '--icon',icon,'--name',name,'--distpath',t/'full','--specpath',t,'--workpath',t/'dirwork',src)
+    folder=t/'full'/name
+    sources=folder/'Source'
+    sources.mkdir()
+    shutil.copyfile(src,sources/'analyst.pyw')
+    shutil.copyfile(icon,sources/'BTCTradeAnalyst.ico')
+    (sources/'requirements.txt').write_text('pyinstaller==6.14.2\npillow==11.3.0\n',encoding='ascii')
+    (sources/'Rebuild.bat').write_bytes(('@echo off\r\ncd /d "%~dp0"\r\npy -3.12 -m PyInstaller --onedir --windowed --icon BTCTradeAnalyst.ico --name '+name+' analyst.pyw\r\npause\r\n').encode('ascii'))
+    (folder/'DEMO.bat').write_bytes(('@echo off\r\n"%~dp0'+exe.name+'" --demo\r\n').encode('ascii'))
+    intro=(root/'Readme.txt').read_text('utf8').split('未來更新')[0]
+    info=intro+'資料夾說明\n請保留 _internal 與主程式在同一層。DEMO.bat 啟動模擬行情。Source 供查看原始碼，正常使用不需要執行任何建置腳本。\n\n'+'個人資料\n個人交易及模擬紀錄保存在 %LOCALAPPDATA%\\BTCTradeAnalyst。\n'
+    (folder/'README.txt').write_text(info,encoding='utf-8-sig')
+    assert {x.name for x in folder.iterdir()}=={exe.name,'Source','_internal','DEMO.bat','README.txt'}
+    archive=shutil.make_archive(str(t/'complete'),'zip',folder)
+    unpack=t/'完整 測試'
+    with zipfile.ZipFile(archive) as z:
+        assert z.testzip() is None
+        z.extractall(unpack)
+    assert all(digest(f)==digest(unpack/f.relative_to(folder)) for f in folder.rglob('*') if f.is_file())
+    smoke(unpack/exe.name,unpack)
+    user=ctypes.WinDLL('user32',use_last_error=True)
+    user.FindWindowW.argtypes=[wintypes.LPCWSTR,wintypes.LPCWSTR]
+    user.FindWindowW.restype=wintypes.HWND
+    user.PostMessageW.argtypes=[wintypes.HWND,wintypes.UINT,wintypes.WPARAM,wintypes.LPARAM]
+    user.IsWindowVisible.argtypes=[wintypes.HWND]
+    title=app['APP']+' | 波段交易教練'
+    if user.FindWindowW(None,title):raise RuntimeError('Existing application window')
+    proc=subprocess.Popen(['cmd.exe','/d','/c','DEMO.bat'],cwd=unpack)
+    deadline=time.monotonic()+45
+    while time.monotonic()<deadline:
+        if proc.poll() is not None:raise RuntimeError('Early exit')
+        hwnd=user.FindWindowW(None,title)
+        if hwnd and user.IsWindowVisible(hwnd):break
+        time.sleep(.2)
+    else:raise RuntimeError('Main window did not appear')
+    time.sleep(2)
+    assert user.PostMessageW(hwnd,0x10,0,0)
+    assert proc.wait(timeout=30)==0
+    for err in store.glob('*error.log'):raise RuntimeError(err.read_text(encoding='utf8'))
+    print('PASS regular Windows entry point, visible window, close',flush=True)
+    print('PASS full directory and demo batch file',len(list(unpack.rglob('*'))),digest(unpack/exe.name))
+    shutil.copytree(folder,root/'release'/('BTCTradeAnalyst-V1.6.1-Windows'))
