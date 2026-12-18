@@ -28,7 +28,30 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: hashFiles('btc-release/package.py') != ''
         with:
-          name: BTCTradeAnalyst-Windows
-          path: btc-release/release/*
+          name: BTCTradeAnalyst-V1.6.1-Windows-Full
+          path: btc-release/release/
+          include-hidden-files: true
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 30
+
+  check-delivery:
+    needs: verify
+    runs-on: windows-2022
+    timeout-minutes: 6
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: BTCTradeAnalyst-V1.6.1-Windows-Full
+          path: received
+      - name: Verify actual uploaded Windows package
+        shell: python
+        run: |
+          from pathlib import Path
+          import subprocess,os
+          root=Path("received/BTCTradeAnalyst-V1.6.1-Windows").resolve()
+          exe=root/'BTCTradeAnalyst-V1.6.1.exe'
+          assert {p.name for p in root.iterdir()}=={'Source','_internal','README.txt','DEMO.bat',exe.name}
+          assert (root/'Source'/'analyst.pyw').stat().st_size>150000
+          print('Received',len(list(root.rglob('*'))),'items',flush=True)
+          subprocess.run([str(exe),'--release-smoke'],check=True,timeout=90,cwd=root)
+          print('PASS downloaded distribution with runtime and desktop tests')
