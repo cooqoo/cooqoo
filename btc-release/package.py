@@ -81,7 +81,7 @@ with tempfile.TemporaryDirectory() as temp:
     db.book['cash']=947.25
     with db.db: db.put('book',db.book)
     db.db.close()
-    app['save_state'](store/'state.json',dict(journal=['測試'],tracked=[],position=None))
+    app['save_state'](store/'state.json',dict(journal=[dict(time=1766000000000,exchange='Demo',text='測試')],tracked=[],position=None))
     stamps={p:digest(p) for p in (previous,store/'paper13.sqlite3',store/'state.json')}
     cmd=old/update.name
     def install(success):
