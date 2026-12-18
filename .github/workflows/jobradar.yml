@@ -1,0 +1,67 @@
+name: JobRadar Windows
+on:
+  push:
+    branches: [jobradar-windows-release]
+permissions:
+  contents: read
+jobs:
+  portable:
+    runs-on: windows-2022
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: jobradar
+      - name: Check Windows installation and migration
+        shell: python
+        run: |
+          import os, pathlib, subprocess, hashlib, json, shutil, zipfile
+          P=pathlib.Path
+          env=dict(os.environ,JR_BUILD_ONLY='1')
+          area=P('sample space')
+          target=area/'JobRadar'
+          target.mkdir(parents=True)
+          cmd=target/'Update.cmd'
+          cmd.write_bytes(P('jobradar/Update.cmd').read_text('utf8').replace('\n','\r\n').encode('utf8'))
+          old=P(os.environ['LOCALAPPDATA'])/'JobRadarTW'/'Desktop2'
+          keep=old/('build-'+'a'*32)
+          keep.mkdir(parents=True)
+          (keep/'Radar.cs').write_text('not a JobRadar source')
+          profile=b'{"Stars":["demo"],"Salary":34000,"Archive":{},"Stages":{"demo":"Interview"}}'
+          (old/'profile.json').write_bytes(profile)
+          def build():
+              result=subprocess.run(['cmd.exe','/d','/c','Update.cmd'],env=env,cwd=target,stdin=subprocess.DEVNULL,timeout=95)
+              if result.returncode:
+                  for e in target.glob('*error.txt'):print(e.read_text('utf8'))
+                  raise RuntimeError('Build failed')
+              assert (target/'profile.json').read_bytes()==profile
+              assert (keep/'Radar.cs').read_text()=='not a JobRadar source'
+              assert not list(target.glob('.jr-*'))
+              assert (target/'jobs.db').is_file()
+          build()
+          assert not (old/'profile.json').exists()
+          exe=target/'JobRadar-V2.2.exe'
+          previous=target/'JobRadar-V2.1.exe'
+          shutil.copyfile(exe,previous)
+          (target/'keep.txt').write_bytes(b'untouched')
+          build()
+          assert not previous.exists() and (target/'keep.txt').read_bytes()==b'untouched'
+          print('PASS migration, repeated update, cleanup, unrelated file preservation')
+          release=P('release')/'JobRadar'
+          release.mkdir(parents=True)
+          for f in [exe,cmd]:shutil.copyfile(f,release/f.name)
+          shutil.make_archive('probe','zip','release')
+          with zipfile.ZipFile('probe.zip') as z:
+              assert z.testzip() is None
+              z.extractall('checked')
+          check=P('checked')/'JobRadar'/exe.name
+          assert exe.read_bytes()==check.read_bytes()
+          subprocess.run([str(check.resolve()),'--selftest'],check=True,timeout=50)
+          print('PASS EXE extraction and UI tests',hashlib.sha256(exe.read_bytes()).hexdigest())
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JobRadar-V2.2-Windows
+          path: release/
+          if-no-files-found: error
+          retention-days: 30
