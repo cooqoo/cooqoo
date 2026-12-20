@@ -16,4 +16,54 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -X utf8 python/package.py
+      - name: Exercise actual updater
+        shell: python
+        run: |
+          import sys,ctypes,os,time,subprocess,tempfile,shutil
+          from ctypes import wintypes as w
+          from pathlib import Path
+          with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+              folder=Path(tmp)/'交易 軟體'
+              folder.mkdir()
+              cmd=next(Path('python').glob('*1.7.3.cmd'))
+              shutil.copyfile(cmd,folder/cmd.name)
+              shutil.copyfile('python/main.pyw',folder/'main.pyw')
+              os.environ.update(USERPROFILE=tmp,LOCALAPPDATA=tmp)
+              a=dict(VERSION='V1.7.3')
+              u=ctypes.WinDLL('user32')
+              u.FindWindowW.argtypes=[w.LPCWSTR,w.LPCWSTR]
+              u.FindWindowW.restype=w.HWND
+              u.ShowWindow.argtypes=[w.HWND,ctypes.c_int]
+              u.IsIconic.argtypes=[w.HWND]
+              u.IsWindowVisible.argtypes=[w.HWND]
+              u.PostMessageW.argtypes=[w.HWND,w.UINT,w.WPARAM,w.LPARAM]
+              u.GetWindowLongW.argtypes=[w.HWND,ctypes.c_int]
+              def find_app():
+                  found=[]
+                  @ctypes.WINFUNCTYPE(w.BOOL,w.HWND,w.LPARAM)
+                  def visit(hwnd,param):
+                      text=ctypes.create_unicode_buffer(256)
+                      u.GetWindowTextW(w.HWND(hwnd),text,256)
+                      if u.IsWindowVisible(hwnd) and 'BTC 交易教練 '+a['VERSION'] in text.value:found.append(hwnd)
+                      return True
+                  u.EnumWindows(visit,0)
+                  return found[0] if found else 0
+              def start():
+                  subprocess.run(['cmd.exe','/d','/c',cmd.name],cwd=folder,check=True,timeout=75,stdin=subprocess.DEVNULL)
+                  h=find_app()
+                  assert h and not u.IsIconic(h)
+                  return h
+              h=start()
+              print('PASS actual CMD upgrade and automatic window',flush=True)
+              u.ShowWindow(h,6)
+              time.sleep(.8)
+              assert u.IsIconic(h)
+              assert start()==h
+              print('PASS restore existing window',flush=True)
+              u.PostMessageW(h,16,0,0)
+              time.sleep(4)
+              assert not find_app()
+              h=start()
+              print('PASS relaunch current version',flush=True)
+              u.PostMessageW(h,16,0,0)
+              time.sleep(3)
