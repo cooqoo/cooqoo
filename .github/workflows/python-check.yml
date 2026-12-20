@@ -15,7 +15,7 @@ jobs:
           sparse-checkout: python
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: '3.13'
       - name: Exercise actual updater
         shell: python
         run: |
@@ -28,16 +28,16 @@ jobs:
               app.mkdir(parents=True)
               main=app/'main.pyw'
               main.write_bytes(Path('python/main.pyw').read_bytes())
-              cmd=folder/'BTCTradeAnalyst-Update-V1.7.6.pyw'
+              cmd=folder/'BTCTradeAnalyst-Update-V1.8.0.pyw'
               cmd.write_bytes((Path('python')/cmd.name).read_bytes())
               os.environ.update(USERPROFILE=tmp,LOCALAPPDATA=tmp)
-              old=folder/'BTCTradeAnalyst-Update-V1.7.5.pyw'
+              old=folder/'BTCTradeAnalyst-Update-V1.7.6.pyw'
               old.write_bytes((Path('python')/old.name).read_bytes())
               altered=folder/'BTCTradeAnalyst-Update-V1.7.2.cmd'
               altered.write_text('unrelated')
               empty=folder/'3000000'
               empty.touch()
-              a=dict(VERSION='V1.7.6')
+              a=dict(VERSION='V1.8.0')
               u=ctypes.WinDLL('user32')
               u.FindWindowW.argtypes=[w.LPCWSTR,w.LPCWSTR]
               u.FindWindowW.restype=w.HWND
@@ -68,7 +68,7 @@ jobs:
                   for log in Path(tmp).rglob('*.log'):print(log.read_text('utf8')[-1300:])
                   raise RuntimeError(str(list(Path(tmp).rglob('main.pyw'))))
               h=start()
-              assert b"VERSION='V1.7.6'" in main.read_bytes()
+              assert b"VERSION='V1.8.0'" in main.read_bytes()
               for _ in range(32):
                   if not old.exists():break
                   time.sleep(.25)
