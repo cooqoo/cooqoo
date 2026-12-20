@@ -30,7 +30,7 @@ main=dest/'main.pyw'
 assert main.is_file() and sys.version_info>=(3,10)
 old=main.read_bytes()
 version=re.search(rb"^VERSION='V([\d.]+)'",old,re.M)
-if not version or b'class Analyst(App)' not in old or tuple(map(int,version[1].split(b'.')))>(1,7):raise RuntimeError('Unknown application or newer version')
+if not version or b'class Analyst(App)' not in old or tuple(map(int,version[1].split(b'.')))>(1,7,2):raise RuntimeError('Unknown application or newer version')
 lock=dest/'Data'/'v13.lock'
 if lock.exists():
     guard=lock.open('r+b')
@@ -51,7 +51,7 @@ with tempfile.TemporaryDirectory(dir=dest) as d:
         except BaseException:
             backup.replace(main)
             raise
-print('Ready: BTC Trade Analyst V1.7')
+print('Ready: BTC Trade Analyst V1.7.2')
 """
 cmd=out/'Update.cmd'
 payload=base64.b64encode(zlib.compress(src.read_bytes(),9))
@@ -59,14 +59,14 @@ head=head.replace('data=zlib.decompress',f'expected={hashlib.sha256(src.read_byt
 cmd.write_bytes(head.encode('ascii'))
 start=out/'Start.cmd'
 start.write_bytes(b'@echo off\r\ncd /d "%~dp0"\r\nwhere pyw.exe >nul 2>&1\r\nif errorlevel 1 (start "" pythonw.exe "%~dp0main.pyw") else (start "" pyw.exe -3 "%~dp0main.pyw")\r\n')
-(out/'README.txt').write_text("""BTC Trade Analyst V1.7  Windows Python 版
+(out/'README.txt').write_text("""BTC Trade Analyst V1.7.2  Windows Python 版
 需要 Python 3.10 以上及 tkinter。選用的 Pillow 可讀取更多截圖格式。
 先關閉舊版，解壓到固定可寫入的位置。雙擊 main.pyw，或執行 Start.cmd。
 首次開啟會在同一資料夾產生 BTC Trade Analyst 捷徑。右鍵點捷徑，選釘選到工作列。
 縮小留在工作列，按 X 關閉。程式結束後不再更新行情。
 Data 不存在時會從舊版 AppData 複製交易資料庫與日誌。兩份資料不會同步。請保留截圖原檔。
 更新前關閉程式。把新版 Update.cmd 放進 main.pyw 所在資料夾再雙擊，無需重新下載整包。
-本包的 Update.cmd 僅包含 V1.7，不會上網搜尋新版。搬動資料夾後請移除舊捷徑重開程式並重新釘選。
+本包的 Update.cmd 僅包含 V1.7.2，不會上網搜尋新版。搬動資料夾後請移除舊捷徑重開程式並重新釘選。
 """,encoding='utf-8-sig')
 with tempfile.TemporaryDirectory() as temp:
     t=Path(temp)
@@ -81,7 +81,7 @@ with tempfile.TemporaryDirectory() as temp:
     folder=t/'程式 測試'
     shutil.copytree(out,folder)
     entry=folder/'main.pyw'
-    entry.write_bytes(entry.read_bytes().replace(b"VERSION='V1.7'",b"VERSION='V1.6.1'"))
+    entry.write_bytes(entry.read_bytes().replace(b"VERSION='V1.7.2'",b"VERSION='V1.6.1'"))
     subprocess.run(['cmd.exe','/d','/c','Update.cmd'],cwd=folder,check=True,timeout=145)
     assert entry.read_bytes()==src.read_bytes()
     print('PASS updater, trade and UI tests',flush=True)
@@ -93,13 +93,22 @@ with tempfile.TemporaryDirectory() as temp:
     u.IsWindowVisible.argtypes=[w.HWND]
     u.PostMessageW.argtypes=[w.HWND,w.UINT,w.WPARAM,w.LPARAM]
     u.GetWindowLongW.argtypes=[w.HWND,ctypes.c_int]
-    title=a['APP']+' | 波段交易教練'
+    def find_app():
+        found=[]
+        @ctypes.WINFUNCTYPE(w.BOOL,w.HWND,w.LPARAM)
+        def visit(hwnd,param):
+            text=ctypes.create_unicode_buffer(256)
+            u.GetWindowTextW(w.HWND(hwnd),text,256)
+            if u.IsWindowVisible(hwnd) and 'BTC 交易教練 '+a['VERSION'] in text.value:found.append(hwnd)
+            return True
+        u.EnumWindows(visit,0)
+        return found[0] if found else 0
     link=folder/'BTC Trade Analyst.lnk'
     for i in range(2):
         if i==0:subprocess.Popen([Path(sys.executable).with_name('pythonw.exe'),entry,'--demo'],cwd=folder)
         else:os.startfile(link)
         for _ in range(180):
-            hwnd=u.FindWindowW(None,title)
+            hwnd=find_app()
             if hwnd and link.exists() and u.IsWindowVisible(hwnd):break
             time.sleep(.2)
         else:raise RuntimeError(str(list(folder.iterdir()))+str([p.read_text('utf8') for p in folder.glob('Data/*.log')]))
@@ -112,7 +121,7 @@ with tempfile.TemporaryDirectory() as temp:
         assert not u.IsIconic(hwnd) and u.IsWindowVisible(hwnd)
         u.PostMessageW(hwnd,16,0,0)
         time.sleep(3)
-        assert not u.FindWindowW(None,title)
+        assert not find_app()
         print('PASS minimize, wait, restore and close',i,flush=True)
     db=a['Ledger'](folder/'Data/paper13.sqlite3')
     assert db.records()[0][1]['title']=='Migration'
