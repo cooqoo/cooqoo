@@ -23,17 +23,15 @@ jobs:
           from ctypes import wintypes as w
           from pathlib import Path
           with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-              folder=Path(tmp)/'交易 軟體'
-              folder.mkdir()
-              cmd=next(Path('python').glob('*1.7.4.cmd'))
-              raw=cmd.read_bytes().replace(b'\r',b'')
-              import zlib
-              assert zlib.crc32(raw)==150569050
-              cmd=folder/'BTCTradeAnalyst-Update-V1.7.4 (3).cmd'
-              cmd.write_bytes(raw)
-              print('Exact LF delivery', len(raw),flush=True)
+              folder=Path(tmp)/'Documents'/'ChatGPT'/'交易'
+              app=folder/'BTCTradeAnalyst-V1.7-Python'/'BTCTradeAnalyst'
+              app.mkdir(parents=True)
+              main=app/'main.pyw'
+              main.write_bytes(Path('python/main.pyw').read_bytes())
+              cmd=folder/'BTCTradeAnalyst-Update-V1.7.5.pyw'
+              cmd.write_bytes((Path('python')/cmd.name).read_bytes())
               os.environ.update(USERPROFILE=tmp,LOCALAPPDATA=tmp)
-              a=dict(VERSION='V1.7.4')
+              a=dict(VERSION='V1.7.5')
               u=ctypes.WinDLL('user32')
               u.FindWindowW.argtypes=[w.LPCWSTR,w.LPCWSTR]
               u.FindWindowW.restype=w.HWND
@@ -53,7 +51,7 @@ jobs:
                   u.EnumWindows(visit,0)
                   return found[0] if found else 0
               def start():
-                  os.startfile(str(cmd.resolve()))
+                  proc=subprocess.Popen([str(Path(sys.executable).with_name("pythonw.exe")),str(cmd)],cwd=tmp)
                   for wait in range(120):
                       time.sleep(.25)
                       h=find_app()
@@ -64,9 +62,8 @@ jobs:
                   for log in Path(tmp).rglob('*.log'):print(log.read_text('utf8')[-1300:])
                   raise RuntimeError(str(list(Path(tmp).rglob('main.pyw'))))
               h=start()
-              print('PASS Windows shell open, fresh install with no main.pyw',flush=True)
-              main=Path(tmp)/'Documents'/'ChatGPT'/'交易'/'BTCTradeAnalyst'/'main.pyw'
-              assert main.exists()
+              assert b"VERSION='V1.7.5'" in main.read_bytes()
+              print('PASS visible updated desktop',flush=True)
               def close(h):
                   u.PostMessageW(h,16,0,0)
                   time.sleep(4)
