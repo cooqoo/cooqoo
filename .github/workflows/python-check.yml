@@ -69,12 +69,10 @@ jobs:
                   raise RuntimeError(str(list(Path(tmp).rglob('main.pyw'))))
               h=start()
               assert b"VERSION='V1.7.6'" in main.read_bytes()
-              import runpy,zlib
-              helpers=runpy.run_path(str(cmd))
-              if old.exists():
-                  print('CRC',zlib.crc32(old.read_bytes().replace(b'\r\n',b'\n').rstrip()),len(helpers['candidates'](folder)),flush=True)
-                  helpers['recycle']([old])
-                  raise RuntimeError('cleanup callback did not recycle')
+              for _ in range(32):
+                  if not old.exists():break
+                  time.sleep(.25)
+              for log in folder.rglob('*.log'):print(log.read_text('utf8')[-1300:])
               assert not old.exists() and altered.exists() and empty.exists(),list(folder.iterdir())
               print('PASS recycle verified old file only')
               print('PASS visible updated desktop',flush=True)
