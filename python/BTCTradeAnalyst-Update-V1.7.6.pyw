@@ -75,11 +75,15 @@ def cleanup(base,app):
         if not paths:return
         sizes={p:p.stat().st_size for p in paths}
         if ctypes.windll.kernel32.GetDriveTypeW(ctypes.c_wchar_p(base.anchor))!=3:return
-        recycle(paths)
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            worker.submit(recycle,paths).result()
         done=[p for p in paths if not p.exists()]
         note='已移至資源回收筒 %d 個檔案（%.1f KB）'%(len(done),sum(sizes[p] for p in done)/1024)
         if len(done)!=len(paths):note+='，部分保留'
-    except Exception:note='舊檔清理未完成，請查看交易資料夾'
+    except Exception:
+        note='舊檔清理未完成，請查看交易資料夾'
+        (base/'BTCTradeAnalyst-Update-V1.7.6.log').write_text(traceback.format_exc(),encoding='utf8')
     app.clean_note=note
     app.queue_draw()
     def clear():
@@ -2565,7 +2569,8 @@ class Analyst(App):
         bars=self.chart.bars
         b=bars[-1-self.chart.offset] if bars else None
         if b:
-            self.txt(55,288,'已收盤  '+stamp(b.t+TF[self.chart.tf])[5:],14,MUT,False,191)
+            if self.chart.offset:self.chip(55,273,141,'回到最新',self.chart.reset,h=31,fg=ACC,bg=ICE,sz=14)
+            else:self.txt(55,288,'已收盤  '+stamp(b.t+TF[self.chart.tf])[5:],14,MUT,False,191)
             for j,key in enumerate('ohlc'):
                 x=258+143*j
                 self.txt(x,288,'開高低收'[j],15,MUT)
