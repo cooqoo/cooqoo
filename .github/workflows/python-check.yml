@@ -25,11 +25,15 @@ jobs:
           with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
               folder=Path(tmp)/'交易 軟體'
               folder.mkdir()
-              cmd=next(Path('python').glob('*1.7.3.cmd'))
-              shutil.copyfile(cmd,folder/cmd.name)
-              shutil.copyfile('python/main.pyw',folder/'main.pyw')
+              cmd=next(Path('python').glob('*1.7.4.cmd'))
+              raw=cmd.read_bytes().replace(b'\r',b'')
+              import zlib
+              assert zlib.crc32(raw)==150569050
+              cmd=folder/'BTCTradeAnalyst-Update-V1.7.4 (3).cmd'
+              cmd.write_bytes(raw)
+              print('Exact LF delivery', len(raw),flush=True)
               os.environ.update(USERPROFILE=tmp,LOCALAPPDATA=tmp)
-              a=dict(VERSION='V1.7.3')
+              a=dict(VERSION='V1.7.4')
               u=ctypes.WinDLL('user32')
               u.FindWindowW.argtypes=[w.LPCWSTR,w.LPCWSTR]
               u.FindWindowW.restype=w.HWND
@@ -49,21 +53,36 @@ jobs:
                   u.EnumWindows(visit,0)
                   return found[0] if found else 0
               def start():
-                  subprocess.run(['cmd.exe','/d','/c',cmd.name],cwd=folder,check=True,timeout=75,stdin=subprocess.DEVNULL)
-                  h=find_app()
-                  assert h and not u.IsIconic(h)
-                  return h
+                  os.startfile(str(cmd.resolve()))
+                  for wait in range(120):
+                      time.sleep(.25)
+                      h=find_app()
+                      if h and not u.IsIconic(h):
+                          time.sleep(2)
+                          assert find_app()==h and u.IsWindowVisible(h)
+                          return h
+                  for log in Path(tmp).rglob('*.log'):print(log.read_text('utf8')[-1300:])
+                  raise RuntimeError(str(list(Path(tmp).rglob('main.pyw'))))
               h=start()
-              print('PASS actual CMD upgrade and automatic window',flush=True)
+              print('PASS Windows shell open, fresh install with no main.pyw',flush=True)
+              main=Path(tmp)/'Documents'/'ChatGPT'/'交易'/'BTCTradeAnalyst'/'main.pyw'
+              assert main.exists()
+              def close(h):
+                  u.PostMessageW(h,16,0,0)
+                  time.sleep(4)
+                  assert not find_app()
+              close(h)
+              main.write_bytes(Path('python/main.pyw').read_bytes())
+              h=start()
+              print('PASS upgrade existing installation',flush=True)
               u.ShowWindow(h,6)
               time.sleep(.8)
               assert u.IsIconic(h)
               assert start()==h
-              print('PASS restore existing window',flush=True)
-              u.PostMessageW(h,16,0,0)
-              time.sleep(4)
-              assert not find_app()
+              print('PASS minimized restore',flush=True)
+              close(h)
               h=start()
-              print('PASS relaunch current version',flush=True)
-              u.PostMessageW(h,16,0,0)
-              time.sleep(3)
+              print('PASS repeat double-click',flush=True)
+              close(h)
+              subprocess.run([sys.executable,'-I','-B','-X','utf8',str(main),'--release-smoke'],timeout=75,check=True)
+              print('PASS updated desktop smoke tests')
