@@ -48,7 +48,7 @@ def recycle(paths):
     def guid(s):return ctypes.create_string_buffer(uuid.UUID(s).bytes_le)
     def call(obj,index,types,*args):
         vt=ctypes.cast(obj,ctypes.POINTER(ctypes.POINTER(P))).contents
-        hr=ctypes.WINFUNCTYPE(ctypes.c_long,P,*types)(vt[index],obj,*args)
+        hr=ctypes.WINFUNCTYPE(ctypes.c_long,P,*types)(vt[index])(obj,*args)
         if hr<0:raise OSError(hex(hr & 0xffffffff))
     ole=ctypes.OleDLL('ole32')
     ole.CoInitialize(None)
