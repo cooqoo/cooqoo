@@ -28,10 +28,16 @@ jobs:
               app.mkdir(parents=True)
               main=app/'main.pyw'
               main.write_bytes(Path('python/main.pyw').read_bytes())
-              cmd=folder/'BTCTradeAnalyst-Update-V1.7.5.pyw'
+              cmd=folder/'BTCTradeAnalyst-Update-V1.7.6.pyw'
               cmd.write_bytes((Path('python')/cmd.name).read_bytes())
               os.environ.update(USERPROFILE=tmp,LOCALAPPDATA=tmp)
-              a=dict(VERSION='V1.7.5')
+              old=folder/'BTCTradeAnalyst-Update-V1.7.5.pyw'
+              old.write_bytes((Path('python')/old.name).read_bytes())
+              altered=folder/'BTCTradeAnalyst-Update-V1.7.2.cmd'
+              altered.write_text('unrelated')
+              empty=folder/'3000000'
+              empty.touch()
+              a=dict(VERSION='V1.7.6')
               u=ctypes.WinDLL('user32')
               u.FindWindowW.argtypes=[w.LPCWSTR,w.LPCWSTR]
               u.FindWindowW.restype=w.HWND
@@ -62,7 +68,9 @@ jobs:
                   for log in Path(tmp).rglob('*.log'):print(log.read_text('utf8')[-1300:])
                   raise RuntimeError(str(list(Path(tmp).rglob('main.pyw'))))
               h=start()
-              assert b"VERSION='V1.7.5'" in main.read_bytes()
+              assert b"VERSION='V1.7.6'" in main.read_bytes()
+              assert not old.exists() and altered.exists() and empty.exists(),list(folder.iterdir())
+              print('PASS recycle verified old file only')
               print('PASS visible updated desktop',flush=True)
               def close(h):
                   u.PostMessageW(h,16,0,0)
