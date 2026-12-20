@@ -252,7 +252,7 @@ from concurrent.futures import ThreadPoolExecutor
 import sys, os, time, math, json, threading, queue, datetime, traceback
 
 
-VERSION='V1.7'
+VERSION='V1.7.2'
 APP='BTC Trade Analyst '+VERSION
 EXE_NAME='BTCTradeAnalyst-'+VERSION
 BG='#0b111b'; PANEL='#131e2e'; FIELD='#0f1724'; LINE='#26354a'; FG='#f0f5fc'; MUT='#9aafc6'; ACC='#86c7fa'; UP='#55dab9'; DOWN='#ff868d'
@@ -996,12 +996,24 @@ class Workspace:
             self.txt(700,y+67,second,17,BODY,w=674)
             if i!=3:self.line(700,y+95,1377,y+95)
 
+def quote_title(ex,t,auto,err=False):
+    suffix=' ｜ BTC 交易教練 '+VERSION+' · '+ex
+    if not auto:return 'BTC  ·  自動更新已暫停'+suffix
+    if ex=='Demo':return 'BTC 模擬行情  '+(money(t['price']) if t else '—')+suffix
+    if not t or not fresh_tick(t) or now_ms()-t['ts']>30000:
+        return ('BTC  ·  行情中斷' if t or err else 'BTC  ·  等待報價')+suffix
+    delta=t.get('change')
+    trend='24h —'
+    if delta is not None and math.isfinite(delta):
+        trend=('▲' if delta>0 else '▼' if delta<0 else '◆')+f' 24h {delta:+.2f}%'
+    return 'BTC '+money(t['price'])+'  '+trend+suffix
+
 class App(Workspace):
     def __init__(self,root,initial='OKX',store=None):
         self.root=root; self.store=store or STORE/'state.json';self.market=Market();self.pool=ThreadPoolExecutor(max_workers=4);self.events=queue.Queue();self.busy=set();self.gen=0;self.closed=False;self.data=None;self.report=None;self.tick=None;self.deriv={};self.blind=False;self.hist=None;self.replay_report=None;self.last_alert=None;self.live_error=None
         try:self.state=load_state(self.store)
         except Exception as ex:self.state={'journal':[],'tracked':[],'position':None};self.store=self.store.with_name('recovery-'+str(int(time.time()))+'.json');root.after(100,lambda:messagebox.showwarning('儲存檔讀取失敗','原檔保留；本次改用 recovery 檔。'))
-        root.title(APP+' | 波段交易教練');root.geometry('%dx%d'%(min(1440,root.winfo_screenwidth()-50),min(900,root.winfo_screenheight()-105)));root.minsize(940,640);root.configure(bg=BG)
+        root.title('BTC  ·  等待報價 ｜ BTC 交易教練 '+VERSION);root.geometry('%dx%d'%(min(1440,root.winfo_screenwidth()-50),min(900,root.winfo_screenheight()-105)));root.minsize(940,640);root.configure(bg=BG)
         try:root.iconbitmap(str(ROOT/'icon.ico'))
         except tk.TclError:pass
         self.style();self.ex=tk.StringVar(value=initial);self.tf=tk.StringVar(value='4H');self.minr=tk.StringVar(value='2.0');self.auto=tk.BooleanVar(value=True);self.notify=tk.BooleanVar(value=False);self.price=tk.StringVar(value='—');self.status=tk.StringVar(value='等待資料');self.summary=tk.StringVar(value='尚未分析');self.trends=tk.StringVar(value='—');self.tick_label=tk.StringVar(value='尚未取得報價')
@@ -1028,7 +1040,7 @@ class App(Workspace):
             except Exception as e:self.status.set('介面錯誤：'+str(e));traceback.print_exc()
         if not self.closed:self.root.after(200,self.poll)
     def change(self,e=None):
-        self.gen+=1;self.data=self.report=self.tick=self.hist=self.replay_report=None;self.deriv={};self.live_error=None;self.last_alert=None;self.price.set('—');self.tick_label.set('等待新交易所報價');self.trends.set('—');self.chart.set([],self.tf.get());self.replay_chart.set([],'4H');self.replay_label.set('來源已切換，請重新載入歷史');settext(self.replay_text,'');settext(self.test_text,'來源已切換，請重新回測。');self.invalidate('等待新來源資料');self.refresh()
+        self.gen+=1;self.data=self.report=self.tick=self.hist=self.replay_report=None;self.deriv={};self.live_error=None;self.last_alert=None;self.price.set('—');self.tick_label.set('等待新交易所報價');self.refresh_title();self.trends.set('—');self.chart.set([],self.tf.get());self.replay_chart.set([],'4H');self.replay_label.set('來源已切換，請重新載入歷史');settext(self.replay_text,'');settext(self.test_text,'來源已切換，請重新回測。');self.invalidate('等待新來源資料');self.refresh()
     def invalidate(self,msg):
         self.queue_draw()
         self.summary.set(msg);self.report=None;self.trends.set('分析不可用｜圖表如有保留僅供歷史參考');settext(self.live_text,msg);settext(self.lesson_text,msg);settext(self.blind_answer,'');
@@ -1038,6 +1050,7 @@ class App(Workspace):
         except Exception as e:messagebox.showerror('設定',str(e));return
         ex=self.ex.get();self.status.set('正在取得 '+ex+' 已收盤K線…');self.submit('analysis',lambda:self.market.live(ex,r),self.on_analysis)
     def toggle(self):
+        self.refresh_title()
         if self.auto.get():self.refresh()
         else:self.status.set('已暫停自動更新；報價過期時停止顯示即時候選')
     def tick_loop(self):
@@ -1047,13 +1060,20 @@ class App(Workspace):
     def analysis_loop(self):
         if self.auto.get():self.refresh()
         if not self.closed:self.root.after(60000,self.analysis_loop)
+    def refresh_title(self):
+        if self.closed:return
+        line=quote_title(self.ex.get(),self.tick,self.auto.get(),self.live_error or self.tick_label.get() in ('報價過期','報價失敗'))
+        if line!=getattr(self,'_last_title',None):
+            self.root.title(line)
+            self._last_title=line
     def age_loop(self):
+        self.refresh_title()
         if self.tick and self.ex.get()!='Demo' and not fresh_tick(self.tick):
             self.tick=None;self.price.set('—');self.tick_label.set('報價過期');self.status.set('報價過期，不顯示有效計畫');self.invalidate('即時報價過期');self.render_state()
         if not self.closed:self.root.after(1000,self.age_loop)
     def on_tick(self,t,err):
         if err:
-            self.tick=None;self.live_error=str(err);self.price.set('—');self.tick_label.set('報價失敗');self.status.set('報價失敗：'+str(err));self.invalidate('報價失敗，不顯示有效交易計畫');self.render_state();return
+            self.tick=None;self.live_error=str(err);self.price.set('—');self.tick_label.set('報價失敗');self.refresh_title();self.status.set('報價失敗：'+str(err));self.invalidate('報價失敗，不顯示有效交易計畫');self.render_state();return
         if self.tick and self.tick['ts']>t['ts']:return
         self.tick=t;self.show_tick();self.render_state()
         # Reuse cached closed candles to re-evaluate price; never use an unfinished candle as confirmation.
@@ -1061,6 +1081,7 @@ class App(Workspace):
             try:self.report=analyze(self.data,t['price'],self.rvalue(),now_ms(),check=self.ex.get()!='Demo');self.render_report()
             except Exception as e:self.invalidate('資料不可用：'+str(e))
     def show_tick(self):
+        self.refresh_title()
         t=self.tick;self.price.set('$'+money(t['price']));change='' if t['change'] is None else f" | 24h {t['change']:+.2f}%";self.tick_label.set(('離線合成資料｜' if self.ex.get()=='Demo' else '報價 '+stamp(t['ts'])+'｜')+self.ex.get()+change)
     def on_analysis(self,res,err):
         if err:self.data=None;self.live_error=str(err);self.status.set('分析失敗：'+str(err));self.invalidate('K線不可用，不產生交易計畫。'+str(err));return
@@ -3056,7 +3077,7 @@ def shortcut():
     script=ROOT/'main.pyw'
     icon=trade_icon()
     link=ROOT/'BTC Trade Analyst.lnk'
-    if link.exists():return
+    if link.exists() and link.stat().st_size>0:return
     tmp=ROOT/('btc-'+uuid.uuid4().hex+'.lnk')
     try:
         assign_id(tmp,exe,script,icon)
@@ -3173,6 +3194,25 @@ def release_smoke():
             if a.report is None:raise RuntimeError('Demo load failed '+a.status.get())
             paint()
             assert a.classic_view
+            assert '模擬行情' in root.title() and VERSION in root.title()
+            previous=a.tick
+            root.iconify()
+            for _ in range(5):root.update();time.sleep(.08)
+            assert root.state()=='iconic'
+            a.tick=dict(price=45650.1,change=3.34,ts=now_ms())
+            a.refresh_title()
+            assert '45,650.10' in root.title() and VERSION in root.title()
+            assert '▲ 24h +3.34%' in quote_title('OKX',a.tick,True)
+            a.tick['change']=-2.18
+            assert '▼ 24h -2.18%' in quote_title('Binance',a.tick,True)
+            assert '暫停' in quote_title('OKX',a.tick,False)
+            a.tick['ts']-=31000
+            assert '行情中斷' in quote_title('OKX',a.tick,True)
+            assert '行情中斷' in quote_title('OKX',None,True,True)
+            a.tick=previous
+            a.refresh_title()
+            root.deiconify()
+            root.update()
             a.toggle_classic()
             paint()
             a.toggle_classic()
