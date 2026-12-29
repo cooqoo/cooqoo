@@ -16,82 +16,111 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - name: Exercise actual updater
+      - name: Verify V1.9 personal journal and migration
         shell: python
         run: |
-          import sys,ctypes,os,time,subprocess,tempfile,shutil
-          from ctypes import wintypes as w
+          import os,sys,ctypes,subprocess,tempfile,time,sqlite3,runpy,json
           from pathlib import Path
+          from ctypes import wintypes as w
+          src=Path('python/BTCTradeAnalyst-V1.9.0.pyw').read_bytes()
+          code=src.replace(b'\r\n',b'\n').split(b'\n# DESKTOP_SOURCE\n',1)[1]
+          compile(code,'app','exec')
+          compile(src,'installer','exec')
           with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-              folder=Path(tmp)/'Documents'/'ChatGPT'/'交易'
-              app=folder/'BTCTradeAnalyst-V1.7-Python'/'BTCTradeAnalyst'
-              app.mkdir(parents=True)
-              main=app/'main.pyw'
-              main.write_bytes(Path('python/main.pyw').read_bytes())
-              cmd=folder/'BTCTradeAnalyst-Update-V1.8.0.pyw'
-              cmd.write_bytes((Path('python')/cmd.name).read_bytes())
+              base=Path(tmp)/'Documents'/'ChatGPT'/'交易'
+              base.mkdir(parents=True)
+              old=base/'BTCTradeAnalyst-V1.7-Python'/'BTCTradeAnalyst'/'Data'
+              old.mkdir(parents=True)
+              source=old/'paper13.sqlite3'
+              # Only synthetic fixture data, no user data.
+              unit=base/'unit.py'
+              unit.write_bytes(code)
+              a=runpy.run_path(str(unit))
+              book=a['new_book']()
+              book['cash']=1137.25
+              book['last']=123456
+              ledger=a['Ledger'](source)
+              ledger.update(book,'判斷',{'example':'synthetic'})
+              ledger.save_personal(None,{'title':'legacy plan','direction':'多','status':'計畫中','date':'2026-12-01','low':'10','high':'11'})
+              ledger.db.close()
+              a['save_state'](old/'state.json',{'journal':[{'time':1234,'exchange':'OKX','text':'fixture'}],'tracked':[],'position':None})
+              db_before=source.read_bytes()
+              cmd=base/'BTCTradeAnalyst-V1.9.0.pyw'
+              cmd.write_bytes(src)
               os.environ.update(USERPROFILE=tmp,LOCALAPPDATA=tmp)
-              old=folder/'BTCTradeAnalyst-Update-V1.7.6.pyw'
-              old.write_bytes((Path('python')/old.name).read_bytes())
-              altered=folder/'BTCTradeAnalyst-Update-V1.7.2.cmd'
-              altered.write_text('unrelated')
-              empty=folder/'3000000'
-              empty.touch()
-              a=dict(VERSION='V1.8.0')
+              app=base/'BTCTradeAnalyst'/'main.pyw'
               u=ctypes.WinDLL('user32')
-              u.FindWindowW.argtypes=[w.LPCWSTR,w.LPCWSTR]
-              u.FindWindowW.restype=w.HWND
               u.ShowWindow.argtypes=[w.HWND,ctypes.c_int]
               u.IsIconic.argtypes=[w.HWND]
               u.IsWindowVisible.argtypes=[w.HWND]
               u.PostMessageW.argtypes=[w.HWND,w.UINT,w.WPARAM,w.LPARAM]
-              u.GetWindowLongW.argtypes=[w.HWND,ctypes.c_int]
               def find_app():
                   found=[]
                   @ctypes.WINFUNCTYPE(w.BOOL,w.HWND,w.LPARAM)
                   def visit(hwnd,param):
                       text=ctypes.create_unicode_buffer(256)
                       u.GetWindowTextW(w.HWND(hwnd),text,256)
-                      if u.IsWindowVisible(hwnd) and 'BTC 交易教練 '+a['VERSION'] in text.value:found.append(hwnd)
+                      if u.IsWindowVisible(hwnd) and 'BTC 交易教練 V1.9.0' in text.value:found.append(hwnd)
                       return True
                   u.EnumWindows(visit,0)
                   return found[0] if found else 0
-              def start():
-                  proc=subprocess.Popen([str(Path(sys.executable).with_name("pythonw.exe")),str(cmd)],cwd=tmp)
-                  for wait in range(120):
+              def start(args):
+                  p=subprocess.Popen([str(Path(sys.executable).with_name('pythonw.exe')),str(cmd),*args],cwd=tmp)
+                  for _ in range(120):
                       time.sleep(.25)
                       h=find_app()
                       if h and not u.IsIconic(h):
                           time.sleep(2)
-                          assert find_app()==h and u.IsWindowVisible(h)
-                          return h
-                  for log in Path(tmp).rglob('*.log'):print(log.read_text('utf8')[-1300:])
-                  raise RuntimeError(str(list(Path(tmp).rglob('main.pyw'))))
-              h=start()
-              assert b"VERSION='V1.8.0'" in main.read_bytes()
-              for _ in range(32):
-                  if not old.exists():break
-                  time.sleep(.25)
-              for log in folder.rglob('*.log'):print(log.read_text('utf8')[-1300:])
-              assert not old.exists() and altered.exists() and empty.exists(),list(folder.iterdir())
-              print('PASS recycle verified old file only')
-              print('PASS visible updated desktop',flush=True)
-              def close(h):
+                          assert find_app()==h
+                          return h,p
+                  for log in base.rglob('*.log'):print(log.read_text('utf8')[-2000:])
+                  raise RuntimeError('No visible V1.9.0 window')
+              def close(h,p):
                   u.PostMessageW(h,16,0,0)
-                  time.sleep(4)
-                  assert not find_app()
-              close(h)
-              main.write_bytes(Path('python/main.pyw').read_bytes())
-              h=start()
-              print('PASS upgrade existing installation',flush=True)
+                  p.wait(timeout=35)
+              h,p=start(['--import-db',str(source),'--demo'])
+              assert app.exists()
+              new=app.parent/'Data'/'paper13.sqlite3'
+              with sqlite3.connect(new) as db:
+                  assert json.loads(db.execute("select v from config where k='book'").fetchone()[0])['cash']==1137.25
+                  assert db.execute("select count(*) from audit").fetchone()[0]>=1
+                  assert db.execute("select count(*) from personal").fetchone()[0]==1
+                  assert json.loads(db.execute("select v from config where k='migration190'").fetchone()[0])['audit']==1
+              assert source.read_bytes()==db_before
+              assert (new.parent/'state.json').read_bytes()==(old/'state.json').read_bytes()
+              print('PASS old database copied exactly; balance and audit preserved, source unchanged')
               u.ShowWindow(h,6)
               time.sleep(.8)
               assert u.IsIconic(h)
-              assert start()==h
-              print('PASS minimized restore',flush=True)
-              close(h)
-              h=start()
-              print('PASS repeat double-click',flush=True)
-              close(h)
-              subprocess.run([sys.executable,'-I','-B','-X','utf8',str(main),'--release-smoke'],timeout=75,check=True)
-              print('PASS updated desktop smoke tests')
+              h2,p2=start(['--demo'])
+              assert h==h2
+              p2.wait(timeout=10)
+              close(h,p)
+              h,p=start(['--demo'])
+              close(h,p)
+              print('PASS launch, minimize, restore and relaunch')
+              app2=runpy.run_path(str(app))
+              F=app2['fills_result']
+              def event(kind,date,price='',qty='',fee='',funding=''):
+                  return dict(kind=kind,date='2026-12-'+date+' 12:00',price=price,qty=qty,fee=fee,funding=funding)
+              v=dict(direction='多',initial_stop='90',stop='90',fills=[
+                  event('進場','01','100','2','1'),event('出場','02','120','1','1'),event('進場','03','110','1','1'),
+                  event('移動止損','04','105'),event('資金費','05',funding='-2'),event('出場','06','130','2','1')])
+              f=F(v)
+              assert f['qty']==0 and f['net']==64 and f['risk']==20 and f['r']==3.2,f
+              v['direction']='空';v['initial_stop']='110';assert F(v)['net']==-76
+              v['fills'][-1]['qty']='3'
+              try:F(v)
+              except ValueError:pass
+              else:raise AssertionError('over-close accepted')
+              print('PASS split fills, long/short, cost and funding, and over-close protection')
+              subprocess.run([sys.executable,'-I','-B','-X','utf8',str(app),'--release-smoke'],timeout=100,check=True)
+              print('PASS V1.9 GUI pages, personal editor, calendar, chart and old records')
+              # Empty-folder fresh install, independent of any old source.
+              with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as clean:
+                  os.environ.update(USERPROFILE=clean,LOCALAPPDATA=clean)
+                  folder=Path(clean)/'Documents'/'ChatGPT'/'交易';folder.mkdir(parents=True)
+                  installer=folder/cmd.name;installer.write_bytes(src)
+                  subprocess.run([sys.executable,str(installer),'--new-account','--demo','--launch-check'],timeout=40,check=True)
+                  assert (folder/'BTCTradeAnalyst'/'Data'/'paper13.sqlite3').is_file()
+                  print('PASS fresh install without any prior files')
