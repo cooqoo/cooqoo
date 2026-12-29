@@ -37,16 +37,26 @@ jobs:
               unit.write_bytes(code)
               a=runpy.run_path(str(unit))
               book=a['new_book']()
-              book['cash']=1137.25
-              book['last']=123456
+              cfg=a['DEFAULTS'].copy()
+              ts=a['now_ms']()-a['DAY']*2
+              plan=dict(side=1,stop=48500,fill=50000,t1=53500,t2=55000,token='closed-fixture',unit_risk=1600,kind='fixture',regime='fixture')
+              a['enter'](book,plan,ts,'OKX',cfg,'synthetic')
+              closed=a['settle'](book,ts+10000,53500,'fixture close')
               ledger=a['Ledger'](source)
-              ledger.update(book,'判斷',{'example':'synthetic'})
+              ledger.update(book,'判斷',{'example':'synthetic'},finished=closed)
+              plan.update(token='open-fixture')
+              a['enter'](book,plan,ts+a['DAY'],'OKX',cfg,'synthetic open')
+              ledger.update(book,'進場',book['position'])
+              expected_book=json.loads(json.dumps(book))
+              expected_audit=ledger.db.execute('select id,t,category,data from audit order by id').fetchall()
               ledger.save_personal(None,{'title':'legacy plan','direction':'多','status':'計畫中','date':'2026-12-01','low':'10','high':'11'})
               ledger.db.close()
               a['save_state'](old/'state.json',{'journal':[{'time':1234,'exchange':'OKX','text':'fixture'}],'tracked':[],'position':None})
               db_before=source.read_bytes()
               cmd=base/'BTCTradeAnalyst-V1.9.0.pyw'
               cmd.write_bytes(src)
+              obsolete=base/'BTCTradeAnalyst-Update-V1.8.0.pyw'
+              obsolete.write_bytes((Path('python')/obsolete.name).read_bytes())
               os.environ.update(USERPROFILE=tmp,LOCALAPPDATA=tmp)
               app=base/'BTCTradeAnalyst'/'main.pyw'
               u=ctypes.WinDLL('user32')
@@ -82,13 +92,18 @@ jobs:
               assert app.exists()
               new=app.parent/'Data'/'paper13.sqlite3'
               with sqlite3.connect(new) as db:
-                  assert json.loads(db.execute("select v from config where k='book'").fetchone()[0])['cash']==1137.25
-                  assert db.execute("select count(*) from audit").fetchone()[0]>=1
+                  assert json.loads(db.execute("select v from config where k='book'").fetchone()[0])==expected_book
+                  assert db.execute('select id,t,category,data from audit order by id').fetchall()==expected_audit
+                  assert json.loads(db.execute("select v from config where k='migration190'").fetchone()[0])['closed']==1
                   assert db.execute("select count(*) from personal").fetchone()[0]==1
-                  assert json.loads(db.execute("select v from config where k='migration190'").fetchone()[0])['audit']==1
+                  assert json.loads(db.execute("select v from config where k='migration190'").fetchone()[0])['audit']==3
+              for _ in range(32):
+                  if not obsolete.exists():break
+                  time.sleep(.25)
+              assert not obsolete.exists()
               assert source.read_bytes()==db_before
               assert (new.parent/'state.json').read_bytes()==(old/'state.json').read_bytes()
-              print('PASS old database copied exactly; balance and audit preserved, source unchanged')
+              print('PASS migration preserved exact account, open position, closed trade, audit and personal records; source unchanged')
               u.ShowWindow(h,6)
               time.sleep(.8)
               assert u.IsIconic(h)
