@@ -16,13 +16,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - name: Verify V1.9 personal journal and migration
+      - name: Verify V2.0 personal journal and migration
         shell: python
         run: |
           import os,sys,ctypes,subprocess,tempfile,time,sqlite3,runpy,json
           from pathlib import Path
           from ctypes import wintypes as w
-          src=Path('python/BTCTradeAnalyst-V1.9.0.pyw').read_bytes()
+          src=Path('python/BTCTradeAnalyst-Update-V2.0.0.pyw').read_bytes()
           code=src.replace(b'\r\n',b'\n').split(b'\n# DESKTOP_SOURCE\n',1)[1]
           compile(code,'app','exec')
           compile(src,'installer','exec')
@@ -53,7 +53,7 @@ jobs:
               ledger.db.close()
               a['save_state'](old/'state.json',{'journal':[{'time':1234,'exchange':'OKX','text':'fixture'}],'tracked':[],'position':None})
               db_before=source.read_bytes()
-              cmd=base/'BTCTradeAnalyst-V1.9.0.pyw'
+              cmd=base/'BTCTradeAnalyst-Update-V2.0.0.pyw'
               cmd.write_bytes(src)
               obsolete=base/'BTCTradeAnalyst-Update-V1.8.0.pyw'
               obsolete.write_bytes((Path('python')/obsolete.name).read_bytes())
@@ -70,7 +70,7 @@ jobs:
                   def visit(hwnd,param):
                       text=ctypes.create_unicode_buffer(256)
                       u.GetWindowTextW(w.HWND(hwnd),text,256)
-                      if u.IsWindowVisible(hwnd) and 'BTC 交易教練 V1.9.0' in text.value:found.append(hwnd)
+                      if u.IsWindowVisible(hwnd) and 'BTC 交易教練 V2.0.0' in text.value:found.append(hwnd)
                       return True
                   u.EnumWindows(visit,0)
                   return found[0] if found else 0
@@ -84,7 +84,7 @@ jobs:
                           assert find_app()==h
                           return h,p
                   for log in base.rglob('*.log'):print(log.read_text('utf8')[-2000:])
-                  raise RuntimeError('No visible V1.9.0 window')
+                  raise RuntimeError('No visible V2.0.0 window')
               def close(h,p):
                   u.PostMessageW(h,16,0,0)
                   p.wait(timeout=35)
@@ -111,10 +111,31 @@ jobs:
               assert h==h2
               p2.wait(timeout=10)
               close(h,p)
+              # Exercise a direct in-place V1.9 -> V2.0 update on the populated database.
+              old_src=Path('python/BTCTradeAnalyst-V1.9.0.pyw').read_bytes()
+              app.write_bytes(old_src.replace(b'\r\n',b'\n').split(b'\n# DESKTOP_SOURCE\n',1)[1])
+              before=new.read_bytes()
               h,p=start(['--demo'])
               close(h,p)
-              print('PASS launch, minimize, restore and relaunch')
+              assert b"VERSION='V2.0.0'" in app.read_bytes()
+              with sqlite3.connect(new) as db:
+                  assert json.loads(db.execute("select v from config where k='book'").fetchone()[0])==expected_book
+                  assert db.execute('select id,t,category,data from audit order by id').fetchall()==expected_audit
+                  assert db.execute("select count(*) from personal").fetchone()[0]==1
+              print('PASS in-place V1.9 upgrade, account and personal records preserved; launch/minimize/restore')
               app2=runpy.run_path(str(app))
+              from unittest.mock import patch
+              assert float(app2['to_coin']('200','100'))==2 and float(app2['to_quote']('2','100'))==200
+              assert app2['to_coin']('10','0')=='!'
+              tick=app2['ticker']
+              def forged(base,path,**params):
+                  assert params.get('symbol')=='ETHUSDT'
+                  return dict(lastPrice='2500',closeTime=app2['now_ms'](),priceChangePercent='3')
+              with patch.dict(tick.__globals__,request=forged):
+                  assert tick('Binance','ETH')['price']==2500
+              data=app2['demo_data']()
+              assert '取樣' in app2['history_check'](data,app2['DEFAULTS'],2)
+              print('PASS unit conversion, asset ticker isolation and historical signal check')
               F=app2['fills_result']
               def event(kind,date,price='',qty='',fee='',funding=''):
                   return dict(kind=kind,date='2026-12-'+date+' 12:00',price=price,qty=qty,fee=fee,funding=funding)
@@ -130,7 +151,7 @@ jobs:
               else:raise AssertionError('over-close accepted')
               print('PASS split fills, long/short, cost and funding, and over-close protection')
               subprocess.run([sys.executable,'-I','-B','-X','utf8',str(app),'--release-smoke'],timeout=100,check=True)
-              print('PASS V1.9 GUI pages, personal editor, calendar, chart and old records')
+              print('PASS V2.0 GUI pages, personal editor, calendar, chart and old records')
               # Empty-folder fresh install, independent of any old source.
               with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as clean:
                   os.environ.update(USERPROFILE=clean,LOCALAPPDATA=clean)
