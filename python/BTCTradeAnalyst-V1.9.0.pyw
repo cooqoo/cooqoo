@@ -2651,6 +2651,7 @@ class Portfolio:
                         a.chip(x+j*135,y+16,129,'做'+d,partial(setattr,self,'direction',d),h=46,
                                fg=(UP if j==0 else DOWN) if on else MUT,bg=(GREEN if j==0 else PINK) if on else TILE)
                 else:a.edit(self.fields[key],x,y+16,266,46)
+        if self.index==1 and self.fills:a.txt(539,732,'實際均價與費用由分批成交計算，請至分批成交修改。',14,ACC,w=830)
         if self.index==4:self.draw_fills()
         if self.index==0:
             a.chip(539,535,141,(self.exchange or '交易所')+' ▾',self.choose_exchange,h=30,sz=14)
@@ -2787,6 +2788,7 @@ class Portfolio:
         for r in rows:
             v=r['item']
             text+='\n'+str(v.get('title',''))+' '+str(v.get('direction',''))+' '+str(v.get('strategy',''))+' '+str(v.get('date',''))+' → '+str(v.get('end',''))+' 淨損益 '+money(r['net'])+' U\n'
+            text+='交易所 '+str(v.get('exchange') or '未指定')+' 進場 '+str(v.get('entry',''))+' 出場 '+str(v.get('exit',''))+' BTC '+str(v.get('qty',''))+' 止損 '+str(v.get('stop',''))+' 止盈 '+str(v.get('t1',''))+'/'+str(v.get('t2',''))+' 手續費 '+str(v.get('fees',''))+' 資金費 '+str(v.get('funding',''))+'\n'
             for k,name in [('logic','理由'),('confirm','確認'),('invalid','失效'),('alternative','替代劇本'),('review','復盤')]:
                 if v.get(k):text+=name+'：'+str(v[k])+'\n'
             if v.get('fills'):text+='成交：'+encode(v['fills'])+'\n'
@@ -2842,6 +2844,11 @@ class Portfolio:
         a.chip(1328,278,55,'›',partial(self.change_month,1),h=34)
         yy,mm=map(int,self.month.split('-'))
         grouped={}
+        activity={}
+        for ident,v in self.desk.items.items():
+            dates={v.get('date',''),v.get('end','')}|{e.get('date','') for e in v.get('fills',[])}
+            for d in {t.strftime('%Y-%m-%d') for raw in dates if (t:=trade_time(raw)) is not None}:
+                activity.setdefault(d,[]).append((ident,v))
         for r in self.analytics_rows:
             if r['closed']:grouped.setdefault(r['closed'].strftime('%Y-%m-%d'),[]).append(r)
         for j,n in enumerate('一二三四五六日'):a.txt(924+j*70,337,n,15,MUT,anchor='center')
@@ -2852,16 +2859,18 @@ class Portfolio:
             a.box(x0,y0,66,51,ICE if self.day==d else GREEN if rec and v>=0 else PINK if rec else RAIL,7,None)
             a.txt(x0+33,y0+13,str(n),15,FG,anchor='center')
             if rec:a.txt(x0+33,y0+35,'%+.0f'%v,13,UP if v>=0 else DOWN,anchor='center',w=64)
+            elif d in activity:a.txt(x0+33,y0+35,str(len(activity[d]))+' 筆',13,ACC,anchor='center')
             a.hit(x0,y0,66,51,partial(self.day_open,d))
-        a.txt(890,700,self.day or '選擇日期查看當日結算',16,FG,True)
-        dayrows=grouped.get(self.day,[])
+        a.txt(890,700,self.day or '選擇日期查看當日交易',16,FG,True)
+        dayrows=activity.get(self.day,[])
         if self.day_offset:a.chip(1235,683,65,'上一頁',partial(setattr,self,'day_offset',self.day_offset-3),h=28,sz=13)
         if self.day_offset+3<len(dayrows):a.chip(1310,683,75,'下一頁',partial(setattr,self,'day_offset',self.day_offset+3),h=28,sz=13)
-        for i,r in enumerate(dayrows[self.day_offset:self.day_offset+3]):
+        for i,(ident,v) in enumerate(dayrows[self.day_offset:self.day_offset+3]):
             yy=730+i*28
-            a.txt(892,yy,r['item'].get('title','交易'),15,BODY,w=340)
-            a.txt(1380,yy,money(r['net'])+' U',15,UP if r['net']>=0 else DOWN,anchor='e')
-            a.hit(890,yy-12,495,25,partial(self.switch,r['id']))
+            a.txt(892,yy,v.get('title','交易'),15,BODY,w=340)
+            net=next((r['net'] for r in grouped.get(self.day,[]) if r['id']==ident),None)
+            a.txt(1380,yy,money(net)+' U' if net is not None else v.get('status',''),15,MUT if net is None else UP if net>=0 else DOWN,anchor='e')
+            a.hit(890,yy-12,495,25,partial(self.switch,ident))
         a.txt(55,818,self.analytics_note,13,ACC,w=765)
 
     def choose_exchange(self):
@@ -3430,6 +3439,19 @@ def release_smoke():
             editor.fields['title'].insert('end','修改')
             editor.save()
             assert a.ledger.records()[0][1]['title']=='測試交易修改',editor.notice
+            editor.load(None)
+            editor.fields['title'].insert(0,'分批成交測試')
+            editor.fields['stop'].insert(0,'90')
+            editor.tab(4)
+            for kind,day,px,qty in (('進場','01','100','2'),('出場','02','120','1'),('出場','03','130','1')):
+                editor.fill_kind=kind
+                for k,val in [('date','2026-12-'+day+' 12:00'),('price',px),('qty',qty),('fee','1')]:
+                    w=editor.fill_fields[k];w.delete(0,'end');w.insert(0,val)
+                editor.fill_apply()
+                paint()
+            assert len(editor.fills)==3 and editor.status=='已平倉',editor.notice
+            editor.save()
+            assert personal_result(a.ledger.records()[0][1])==47
             editor.analytics_open()
             paint()
             assert a.section==7
@@ -3451,7 +3473,7 @@ def release_smoke():
             a.close()
         db=Ledger(STORE/'paper13.sqlite3')
         try:
-            assert len(db.records())==1 and db.records()[0][1]['title']=='測試交易修改'
+            assert len(db.records())==2 and db.records()[1][1]['title']=='測試交易修改' and personal_result(db.records()[0][1])==47
         finally:db.db.close()
 
 if __name__=='__main__':
